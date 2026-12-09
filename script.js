@@ -212,61 +212,30 @@ async function checkDownloadAccess(gameId) {
     return false;
   }
 
-  const today = getTodayDateStr();
   const gameKey = String(gameId);
 
   try {
-    const { data, error } = await supabaseClient
-      .from('GameTogether')
-      .select('daily_download_count, daily_download_date, daily_download_game_id')
-      .eq('id', currentUser.id)
-      .single();
+    const { data: rpcRes, error } = await supabaseClient.rpc('check_and_consume_download', {
+      p_game_id: gameKey
+    });
 
-    if (error || !data) {
+    if (error || !rpcRes) {
       showToast('❌ 查询下载额度失败，请稍后重试', 'error');
       return false;
     }
 
-    let count = data.daily_download_count || 0;
-    const date = data.daily_download_date;
-    let allowedGameId = data.daily_download_game_id;
-
-    // 跨天自动重置
-    if (date !== today) {
-      count = 0;
-      allowedGameId = null;
-      await supabaseClient
-        .from('GameTogether')
-        .update({
-          daily_download_count: 0,
-          daily_download_date: today,
-          daily_download_game_id: null
-        })
-        .eq('id', currentUser.id);
-    }
-
-    // 当日已获取的同一款游戏不限次数
-    if (allowedGameId && String(allowedGameId) === gameKey) {
+    if (rpcRes.is_member) {
+      currentUserProfile = { ...(currentUserProfile || {}), is_member: true };
+      updateAuthUI();
       return true;
     }
 
-    // 已达每日上限
-    if (count >= 1) {
-      openMemberModal();
+    if (!rpcRes.allowed) {
+      if (rpcRes.reason === 'limit_reached') openMemberModal();
+      else showToast('❌ ' + (rpcRes.message || '下载校验失败'), 'error');
       return false;
     }
 
-    // 首次获取：云端记录次数与游戏 ID
-    const { error: updateError } = await supabaseClient
-      .from('GameTogether')
-      .update({
-        daily_download_count: count + 1,
-        daily_download_date: today,
-        daily_download_game_id: gameKey
-      })
-      .eq('id', currentUser.id);
-
-    if (updateError) throw updateError;
     return true;
   } catch (err) {
     console.error('下载额度校验失败:', err);
@@ -488,35 +457,22 @@ async function submitOrder() {
   ]);
 
   try {
-    // 1. 检查订单号是否已被使用
-    const { data: existingOrder, error: checkError } = await withTimeout(
-      supabaseClient
-        .from('GameTogether')
-        .select('id, order_id')
-        .eq('order_id', orderNo)
-        .maybeSingle()
+    // 服务端安全 RPC：查重并激活会员
+    const { data: rpcRes, error } = await withTimeout(
+      supabaseClient.rpc('activate_vip_by_order', { p_order_id: orderNo })
     );
 
-    if (checkError) throw checkError;
-    if (existingOrder) {
-      showToast('❌ 该订单号已被使用', 'error');
+    if (error) throw error;
+    if (!rpcRes?.ok) {
+      showToast('❌ ' + (rpcRes?.message || '订单号无效或已被使用'), 'error');
       shakeForm(orderOverlay.querySelector('.order-modal'));
       submitBtn.disabled = false;
       submitBtn.textContent = '提交';
       return;
     }
 
-    // 2. 更新会员状态
-    const { error } = await withTimeout(
-      supabaseClient
-        .from('GameTogether')
-        .update({ is_member: true, order_id: orderNo })
-        .eq('id', currentUser.id)
-    );
-
-    if (error) throw error;
-    if (!currentUserProfile) currentUserProfile = { is_member: true };
-    else currentUserProfile.is_member = true;
+    if (!currentUserProfile) currentUserProfile = { is_member: true, order_id: orderNo };
+    else { currentUserProfile.is_member = true; currentUserProfile.order_id = orderNo; }
     showToast('🎉 会员开通成功！', 'success');
     closeOrderModal();
     updateAuthUI();
