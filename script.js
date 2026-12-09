@@ -125,6 +125,7 @@ function shakeForm(formElement) {
 }
 // ===== 弹窗控制 =====
 function openAuth() {
+  if (window.gtAuth) { window.gtAuth.openAuthModal(); return; }
   const savedEmail = localStorage.getItem('gt_last_email');
   const loginEmailEl = document.getElementById('loginEmail');
   if (savedEmail && loginEmailEl && !loginEmailEl.value) loginEmailEl.value = savedEmail;
@@ -135,9 +136,9 @@ function openForgot() { closeAuth(); forgotOverlay.classList.add('active'); }
 function closeForgot() { forgotOverlay.classList.remove('active'); }
 function openChangePwd() { changePwdOverlay.classList.add('active'); }
 function closeChangePwd() { changePwdOverlay.classList.remove('active'); }
-function openMemberModal() { memberOverlay.classList.add('active'); }
+function openMemberModal() { if (window.gtAuth) { window.gtAuth.openMemberLimitModal(); return; } memberOverlay.classList.add('active'); }
 function closeMemberModal() { memberOverlay.classList.remove('active'); }
-function openVIPModal() { closeMemberModal(); vipOverlay.classList.add('active'); }
+function openVIPModal() { if (window.gtAuth) { window.gtAuth.openVipModal(); return; } closeMemberModal(); vipOverlay.classList.add('active'); }
 function closeVIPModal() { vipOverlay.classList.remove('active'); }
 function openOrderModal() { closeVIPModal(); orderOverlay.classList.add('active'); document.getElementById('orderNumber').value=''; updateOrderDots(); }
 function closeOrderModal() { orderOverlay.classList.remove('active'); }
@@ -201,6 +202,9 @@ function setupPasswordStrength(inputId, indicatorId, strengthId) {
 }
 // ===== 非会员每日下载限制检查（Supabase 云端记录，与 mygame 统一） =====
 async function checkDownloadAccess(gameId) {
+  if (window.gtAuth) {
+    return window.gtAuth.checkDownloadAccess(`myswitch:${gameId}`);
+  }
   if (!currentUser) {
     showToast('⚠️ 请先登录后再下载', 'warning');
     openAuth();
@@ -245,6 +249,7 @@ async function checkDownloadAccess(gameId) {
 }
 // ===== 认证 =====
 async function checkAuthStatus() {
+  if (window.gtAuth) return;
   if (!supabaseClient) {
     currentUser = null;
     currentUserProfile = null;
@@ -484,6 +489,7 @@ async function submitOrder() {
   }
 }
 function updateAuthUI() {
+  if (window.gtAuth) return;
   const section = document.getElementById('auth-section');
   if (currentUser) {
     const email = currentUser.email;
@@ -954,7 +960,7 @@ async function init() {
   initParticles();
   animId = requestAnimationFrame(animateParticles);
   setupEvents();
-  if (supabaseClient) {
+  if (supabaseClient && !window.gtAuth) {
     supabaseClient.auth.onAuthStateChange((event, session) => {
       if (event === 'PASSWORD_RECOVERY') {
         setTimeout(async () => {
